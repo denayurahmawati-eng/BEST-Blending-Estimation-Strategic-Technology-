@@ -122,7 +122,7 @@ df = st.data_editor(
     }
 )
 
-# Kartu Metrik Ringkas (dinamis mengikuti jumlah baris tabel)
+# Kartu Metrik Ringkas
 m1, m2, m3, m4 = st.columns(4)
 with m1:
     st.markdown(f"""
@@ -182,29 +182,36 @@ with col3:
     min_fraction = float(st.slider("Fraksi Minimum LP (%)", 0, 100, 10)) / 100.0
 
 # =========================================================
-# FUNGSI BANTU EXPORT EXCEL & TAMPILAN HASIL
+# FUNGSI BANTU TAMPILAN & EXPORT
 # =========================================================
-def to_excel_bytes(sheets_dict):
-    buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        for sheet_name, sheet_df in sheets_dict.items():
-            sheet_df.to_excel(writer, index=False, sheet_name=sheet_name[:31])
-    return buffer.getvalue()
-
-def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
-    st.markdown(f"### {title}")
-
+def build_result_tables(x, names, CV, TM, Ash, TS, total_ton, method_label):
     res_df = pd.DataFrame({
+        "Metode": method_label,
         "Jenis": names,
         "Tonase (ton)": np.round(x, 2),
         "Persentase (%)": np.round(x / total_ton * 100, 2)
     })
-    st.dataframe(res_df, use_container_width=True, hide_index=True)
 
     cv_val = float(np.sum(CV * x) / total_ton)
     tm_val = float(np.sum(TM * x) / total_ton)
     ash_val = float(np.sum(Ash * x) / total_ton)
     ts_val = float(np.sum(TS * x) / total_ton)
+
+    quality_df = pd.DataFrame({
+        "Metode": method_label,
+        "Parameter": ["Kalori (ar)", "TM (%)", "Ash (%)", "TS (%)"],
+        "Nilai": [round(cv_val, 2), round(tm_val, 2), round(ash_val, 2), round(ts_val, 2)]
+    })
+    return res_df, quality_df, cv_val, tm_val, ash_val, ts_val
+
+def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
+    st.markdown(f"### {title}")
+
+    res_df, quality_df, cv_val, tm_val, ash_val, ts_val = build_result_tables(
+        x, names, CV, TM, Ash, TS, total_ton, method_label
+    )
+
+    st.dataframe(res_df[["Jenis", "Tonase (ton)", "Persentase (%)"]], use_container_width=True, hide_index=True)
 
     st.write(f"**Kualitas Campuran {method_label}**")
     q1, q2, q3, q4 = st.columns(4)
@@ -212,35 +219,6 @@ def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
     q2.metric("TM (%)", f"{tm_val:.2f}")
     q3.metric("Ash (%)", f"{ash_val:.2f}")
     q4.metric("TS (%)", f"{ts_val:.2f}")
-
-    # Tombol Download CSV & Excel per metode
-    quality_df = pd.DataFrame({
-        "Parameter": ["Kalori (ar)", "TM (%)", "Ash (%)", "TS (%)"],
-        "Nilai": [round(cv_val, 2), round(tm_val, 2), round(ash_val, 2), round(ts_val, 2)]
-    })
-
-    d1, d2 = st.columns(2)
-    with d1:
-        st.download_button(
-            label=f"⬇️ Download {method_label} (CSV)",
-            data=res_df.to_csv(index=False).encode("utf-8"),
-            file_name=f"hasil_blending_{method_label.lower()}.csv",
-            mime="text/csv",
-            use_container_width=True,
-            key=f"dl_csv_{method_label.lower()}"
-        )
-    with d2:
-        st.download_button(
-            label=f"⬇️ Download {method_label} (Excel)",
-            data=to_excel_bytes({
-                f"Komposisi_{method_label}": res_df,
-                f"Kualitas_{method_label}": quality_df
-            }),
-            file_name=f"hasil_blending_{method_label.lower()}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-            key=f"dl_xlsx_{method_label.lower()}"
-        )
 
     # Pie Chart
     fig_pie = px.pie(
@@ -272,12 +250,19 @@ def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
 
     return res_df, quality_df
 
+def create_excel_bytes(sheets_dict):
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        for sheet_name, sheet_df in sheets_dict.items():
+            sheet_df.to_excel(writer, index=False, sheet_name=sheet_name)
+    buffer.seek(0)
+    return buffer.getvalue()
+
 # =========================================================
 # 3. PROSES OPTIMASI
 # =========================================================
 if st.button("🚀 Jalankan Optimasi"):
 
-    # Konversi eksplisit ke float agar aman di PuLP dan SciPy
     CV = df["Kalori (ar)"].astype(float).values
     TM = df["TM (%)"].astype(float).values
     Ash = df["Ash (%)"].astype(float).values
@@ -286,7 +271,6 @@ if st.button("🚀 Jalankan Optimasi"):
     names = df["Jenis"].astype(str).values
     n = len(df)
 
-    # Validasi logika stok & fraksi sebelum masuk ke solver
     if float(np.sum(Stock)) < Total_ton:
         st.error(
             f"❌ Total stok tersedia ({np.sum(Stock):,.0f} ton) kurang dari "
@@ -344,7 +328,6 @@ if st.button("🚀 Jalankan Optimasi"):
     lp_solved = False
     if lp_feasible_check:
         model_lp = pulp.LpProblem("Blending_Batubara_LP", pulp.LpMaximize)
-
         x_lp = [pulp.LpVariable(f"x_{i}") for i in range(n)]
 
         for i in range(n):
@@ -365,17 +348,21 @@ if st.button("🚀 Jalankan Optimasi"):
     # 4. OUTPUT
     # =====================================================
     st.subheader("📊 Hasil Optimasi")
-    combined_sheets = {}
     colA, colB = st.columns(2)
+
+    all_comp = []
+    all_qual = []
+    excel_sheets = {"Input Data": df}
 
     with colA:
         if result_nlp.success:
             res_nlp, qual_nlp = render_results(
-                "🔵 NLP (Non-Linear Programming)", "NLP",
-                result_nlp.x, names, CV, TM, Ash, TS, Total_ton
+                "🔵 NLP (Non-Linear Programming)", "NLP", result_nlp.x, names, CV, TM, Ash, TS, Total_ton
             )
-            combined_sheets["Komposisi_NLP"] = res_nlp
-            combined_sheets["Kualitas_NLP"] = qual_nlp
+            all_comp.append(res_nlp)
+            all_qual.append(qual_nlp)
+            excel_sheets["Komposisi NLP"] = res_nlp
+            excel_sheets["Kualitas NLP"] = qual_nlp
         else:
             st.markdown("### 🔵 NLP (Non-Linear Programming)")
             st.error("NLP tidak menemukan solusi. Coba longgarkan target spesifikasi atau tambah stok.")
@@ -387,22 +374,41 @@ if st.button("🚀 Jalankan Optimasi"):
         elif lp_solved:
             x_sol = np.array([float(v.value()) for v in x_lp])
             res_lp, qual_lp = render_results(
-                "🟢 LP (Linear Programming)", "LP",
-                x_sol, names, CV, TM, Ash, TS, Total_ton
+                "🟢 LP (Linear Programming)", "LP", x_sol, names, CV, TM, Ash, TS, Total_ton
             )
-            combined_sheets["Komposisi_LP"] = res_lp
-            combined_sheets["Kualitas_LP"] = qual_lp
+            all_comp.append(res_lp)
+            all_qual.append(qual_lp)
+            excel_sheets["Komposisi LP"] = res_lp
+            excel_sheets["Kualitas LP"] = qual_lp
         else:
             st.markdown("### 🟢 LP (Linear Programming)")
             st.error("LP tidak menemukan solusi. Coba longgarkan target spesifikasi atau turunkan Fraksi Minimum LP.")
 
-    # Tombol Download Gabungan (LP + NLP dalam 1 file Excel)
-    if combined_sheets:
-        st.download_button(
-            label="📥 Download Semua Hasil (LP & NLP) - Excel",
-            data=to_excel_bytes(combined_sheets),
-            file_name="hasil_blending_lp_nlp.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-            key="dl_all_xlsx"
-        )
+    # =====================================================
+    # 5. DOWNLOAD HASIL OPTIMASI
+    # =====================================================
+    if all_comp:
+        st.subheader("📥 Download Hasil Optimasi")
+        combined_comp = pd.concat(all_comp, ignore_index=True)
+        combined_qual = pd.concat(all_qual, ignore_index=True)
+
+        excel_sheets["Ringkasan Komposisi"] = combined_comp
+        excel_sheets["Ringkasan Kualitas"] = combined_qual
+
+        dl1, dl2 = st.columns(2)
+        with dl1:
+            st.download_button(
+                label="📄 Download Hasil (CSV)",
+                data=combined_comp.to_csv(index=False).encode("utf-8"),
+                file_name="hasil_optimasi_blending.csv",
+                mime="text/csv",
+                use_container_width=True
+            )
+        with dl2:
+            st.download_button(
+                label="📊 Download Hasil (Excel .xlsx)",
+                data=create_excel_bytes(excel_sheets),
+                file_name="hasil_optimasi_blending.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True
+            )
