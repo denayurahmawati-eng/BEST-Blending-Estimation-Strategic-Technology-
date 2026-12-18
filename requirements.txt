@@ -2,6 +2,6 @@ streamlit
 numpy
 pandas
 scipy
-pulp
+pulp==2.9.0
 plotly
 streamlit-option-menu
