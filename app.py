@@ -313,8 +313,8 @@ if st.button("🚀 Jalankan Optimasi"):
         x_lp = [
             pulp.LpVariable(
                 f"x_{i}",
-                lowBound=float(min_ton_each),
-                upBound=float(Stock[i])
+                float(min_ton_each),
+                float(Stock[i])
             )
             for i in range(n)
         ]
