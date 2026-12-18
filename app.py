@@ -3,6 +3,7 @@
 # METODE: LINEAR PROGRAMMING (LP) & NON-LINEAR PROGRAMMING (NLP)
 # =========================================================
 
+import io
 import streamlit as st
 import numpy as np
 import pandas as pd
@@ -181,8 +182,15 @@ with col3:
     min_fraction = float(st.slider("Fraksi Minimum LP (%)", 0, 100, 10)) / 100.0
 
 # =========================================================
-# FUNGSI BANTU TAMPILAN HASIL
+# FUNGSI BANTU EXPORT EXCEL & TAMPILAN HASIL
 # =========================================================
+def to_excel_bytes(sheets_dict):
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        for sheet_name, sheet_df in sheets_dict.items():
+            sheet_df.to_excel(writer, index=False, sheet_name=sheet_name[:31])
+    return buffer.getvalue()
+
 def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
     st.markdown(f"### {title}")
 
@@ -205,6 +213,35 @@ def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
     q3.metric("Ash (%)", f"{ash_val:.2f}")
     q4.metric("TS (%)", f"{ts_val:.2f}")
 
+    # Tombol Download CSV & Excel per metode
+    quality_df = pd.DataFrame({
+        "Parameter": ["Kalori (ar)", "TM (%)", "Ash (%)", "TS (%)"],
+        "Nilai": [round(cv_val, 2), round(tm_val, 2), round(ash_val, 2), round(ts_val, 2)]
+    })
+
+    d1, d2 = st.columns(2)
+    with d1:
+        st.download_button(
+            label=f"⬇️ Download {method_label} (CSV)",
+            data=res_df.to_csv(index=False).encode("utf-8"),
+            file_name=f"hasil_blending_{method_label.lower()}.csv",
+            mime="text/csv",
+            use_container_width=True,
+            key=f"dl_csv_{method_label.lower()}"
+        )
+    with d2:
+        st.download_button(
+            label=f"⬇️ Download {method_label} (Excel)",
+            data=to_excel_bytes({
+                f"Komposisi_{method_label}": res_df,
+                f"Kualitas_{method_label}": quality_df
+            }),
+            file_name=f"hasil_blending_{method_label.lower()}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+            key=f"dl_xlsx_{method_label.lower()}"
+        )
+
     # Pie Chart
     fig_pie = px.pie(
         values=x,
@@ -220,10 +257,6 @@ def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
     st.plotly_chart(fig_pie, use_container_width=True)
 
     # Bar Chart
-    quality_df = pd.DataFrame({
-        "Parameter": ["Kalori", "TM", "Ash", "TS"],
-        "Nilai": [cv_val, tm_val, ash_val, ts_val]
-    })
     fig_bar = px.bar(
         quality_df,
         x="Parameter",
@@ -236,6 +269,8 @@ def render_results(title, method_label, x, names, CV, TM, Ash, TS, total_ton):
         font_color="white"
     )
     st.plotly_chart(fig_bar, use_container_width=True)
+
+    return res_df, quality_df
 
 # =========================================================
 # 3. PROSES OPTIMASI
@@ -330,11 +365,17 @@ if st.button("🚀 Jalankan Optimasi"):
     # 4. OUTPUT
     # =====================================================
     st.subheader("📊 Hasil Optimasi")
+    combined_sheets = {}
     colA, colB = st.columns(2)
 
     with colA:
         if result_nlp.success:
-            render_results("🔵 NLP (Non-Linear Programming)", "NLP", result_nlp.x, names, CV, TM, Ash, TS, Total_ton)
+            res_nlp, qual_nlp = render_results(
+                "🔵 NLP (Non-Linear Programming)", "NLP",
+                result_nlp.x, names, CV, TM, Ash, TS, Total_ton
+            )
+            combined_sheets["Komposisi_NLP"] = res_nlp
+            combined_sheets["Kualitas_NLP"] = qual_nlp
         else:
             st.markdown("### 🔵 NLP (Non-Linear Programming)")
             st.error("NLP tidak menemukan solusi. Coba longgarkan target spesifikasi atau tambah stok.")
@@ -345,7 +386,23 @@ if st.button("🚀 Jalankan Optimasi"):
             st.warning(f"⚠️ {lp_warning_msg}")
         elif lp_solved:
             x_sol = np.array([float(v.value()) for v in x_lp])
-            render_results("🟢 LP (Linear Programming)", "LP", x_sol, names, CV, TM, Ash, TS, Total_ton)
+            res_lp, qual_lp = render_results(
+                "🟢 LP (Linear Programming)", "LP",
+                x_sol, names, CV, TM, Ash, TS, Total_ton
+            )
+            combined_sheets["Komposisi_LP"] = res_lp
+            combined_sheets["Kualitas_LP"] = qual_lp
         else:
             st.markdown("### 🟢 LP (Linear Programming)")
             st.error("LP tidak menemukan solusi. Coba longgarkan target spesifikasi atau turunkan Fraksi Minimum LP.")
+
+    # Tombol Download Gabungan (LP + NLP dalam 1 file Excel)
+    if combined_sheets:
+        st.download_button(
+            label="📥 Download Semua Hasil (LP & NLP) - Excel",
+            data=to_excel_bytes(combined_sheets),
+            file_name="hasil_blending_lp_nlp.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+            key="dl_all_xlsx"
+        )
